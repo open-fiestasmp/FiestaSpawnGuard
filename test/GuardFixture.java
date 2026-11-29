@@ -22,6 +22,8 @@ public final class GuardFixture extends JavaPlugin implements Listener {
   Bukkit.dispatchCommand(p,"trust gui");Inventory menu=p.getOpenInventory().getTopInventory();
   check(menu.getHolder().getClass().getName().contains("TrustMenu"),"builder opens helper list");
   check(menu.getItem(22)!=null&&menu.getItem(22).getType()==Material.PAPER,"empty helper list shows an empty-state item");
+  check(menu.getItem(22).getItemMeta().getDisplayName().contains("No helpers on this list"),"empty helper list explains its state");
+  check(menu.getItem(22).getItemMeta().getLore().stream().anyMatch(line->line.contains("green dye")),"empty helper list points to the add control");
   check(menu.getItem(47)!=null&&menu.getItem(47).getType()==Material.BOOK,"empty helper list shows its guide");
   check(menu.getItem(49)!=null&&menu.getItem(49).getType()==Material.LIME_DYE,"empty helper list shows the add control");
  }
