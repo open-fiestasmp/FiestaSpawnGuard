@@ -6,6 +6,7 @@ import org.bukkit.event.*;
 import org.bukkit.event.block.*;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.event.inventory.*;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
@@ -17,6 +18,31 @@ import fr.xephi.authme.api.v3.AuthMeApi;
 public final class GuardFixture extends JavaPlugin implements Listener {
  private final Set<UUID> authenticated=new HashSet<>();private final String fixturePassword="FixturePass"+UUID.randomUUID().toString().substring(0,3)+"!";private boolean started=false;
  private void check(boolean value,String why){if(!value)throw new AssertionError(why);}
+ private void checkEmptyTrustMenu(Player p){
+  Bukkit.dispatchCommand(p,"trust gui");Inventory menu=p.getOpenInventory().getTopInventory();
+  check(menu.getHolder().getClass().getName().contains("TrustMenu"),"builder opens helper list");
+  check(menu.getItem(22)!=null&&menu.getItem(22).getType()==Material.PAPER,"empty helper list shows an empty-state item");
+  check(menu.getItem(22).getItemMeta().getDisplayName().contains("No helpers on this list"),"empty helper list explains its state");
+  check(menu.getItem(22).getItemMeta().getLore().stream().anyMatch(line->line.contains("green dye")),"empty helper list points to the add control");
+  check(menu.getItem(47)!=null&&menu.getItem(47).getType()==Material.BOOK,"empty helper list shows its guide");
+  check(menu.getItem(49)!=null&&menu.getItem(49).getType()==Material.LIME_DYE,"empty helper list shows the add control");
+  checkEmptyAddMenu(p);
+ }
+ @SuppressWarnings("unchecked") private void checkEmptyAddMenu(Player p){
+  try{
+   JavaPlugin guard=(JavaPlugin)Bukkit.getPluginManager().getPlugin("FiestaSpawnGuard");
+   java.lang.reflect.Field field=guard.getClass().getDeclaredField("grants");field.setAccessible(true);
+   Map<UUID,Set<UUID>> grants=(Map<UUID,Set<UUID>>)field.get(guard);UUID owner=p.getUniqueId();Set<UUID> previous=grants.get(owner);
+   Set<UUID> saved=previous==null?null:new HashSet<>(previous);Set<UUID> online=new HashSet<>();for(Player player:Bukkit.getOnlinePlayers())online.add(player.getUniqueId());grants.put(owner,online);
+   try{
+    java.lang.reflect.Method render=guard.getClass().getDeclaredMethod("showTrustMenu",Player.class,UUID.class,int.class,boolean.class,UUID.class);render.setAccessible(true);render.invoke(guard,p,owner,0,true,null);
+    Inventory menu=p.getOpenInventory().getTopInventory();check(menu.getItem(22)!=null&&menu.getItem(22).getType()==Material.PAPER,"empty add page shows an empty-state item");
+    check(menu.getItem(22).getItemMeta().getDisplayName().contains("No players to add"),"empty add page explains its state");
+    check(menu.getItem(22).getItemMeta().getLore().stream().anyMatch(line->line.contains("arrow below")),"empty add page points back to the helper list");
+    check(menu.getItem(49)!=null&&menu.getItem(49).getType()==Material.ARROW,"empty add page has a back control");
+   }finally{if(saved==null)grants.remove(owner);else grants.put(owner,saved);}
+  }catch(Throwable t){throw new AssertionError("empty add page fixture failed",t);}
+ }
  public void onEnable(){Bukkit.getPluginManager().registerEvents(this,this);getLogger().info("GUARD_FIXTURE_READY");}
  @EventHandler public void join(PlayerJoinEvent e){Player p=e.getPlayer();Bukkit.getScheduler().runTaskLater(this,()->{
   try{AuthMeApi.getInstance().forceRegister(p,fixturePassword,true);Bukkit.getScheduler().runTaskLater(this,()->{
@@ -68,6 +94,7 @@ public final class GuardFixture extends JavaPlugin implements Listener {
  }catch(Throwable t){fail(t);}}
  private void staffMenuOpen(Player b,Player f,Player v,Location in){try{
   check(!b.hasPermission("fiesta.spawntag.manage")&&!b.hasPermission("fiesta.spawntrust.admin"),"fixture operator lacks LuckPerms staff nodes");
+  checkEmptyTrustMenu(b);
   Bukkit.dispatchCommand(b,"trust");check(b.getOpenInventory().getTopInventory().getHolder().getClass().getName().contains("StaffMenu"),"operator opens staff role menu without LuckPerms staff nodes");
   click(b,headSlot(b,"GuardFriend"));check(b.getOpenInventory().getTopInventory().getItem(11).getType()==Material.LIME_CONCRETE,"staff can choose builder access");click(b,11);
   Bukkit.getScheduler().runTaskLater(this,()->staffBuilderGranted(b,f,v,in),50L);

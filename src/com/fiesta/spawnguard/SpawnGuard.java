@@ -349,7 +349,10 @@ public final class SpawnGuard extends JavaPlugin implements Listener {
   for(int i=page*45;i<Math.min(entries.size(),page*45+45);i++){
    UUID id=entries.get(i);OfflinePlayer target=Bukkit.getOfflinePlayer(id);ItemStack head=new ItemStack(Material.PLAYER_HEAD);ItemMeta meta=head.getItemMeta();meta.setDisplayName("§f"+Optional.ofNullable(target.getName()).orElse(id.toString()));meta.setLore(id.equals(owner)?List.of(adding?"§aClick to add yourself for testing":"§cClick to remove yourself", "§7This grants no extra access."):List.of(adding?"§aClick to add as a helper":"§cClick to remove from this list"));head.setItemMeta(meta);int slot=i-page*45;h.entries.put(slot,id);h.inventory.setItem(slot,head);
   }
-  if(entries.isEmpty())h.inventory.setItem(22,button(Material.PAPER,adding?"§eNo online players to add":"§eNo helpers on this list","§7This menu lists helpers, not builders.","§7Use the green dye below to add someone."));
+  if(entries.isEmpty()){
+   if(adding)h.inventory.setItem(22,button(Material.PAPER,"§eNo players to add","§7Everyone online is already trusted.","§7Use the arrow below to go back."));
+   else h.inventory.setItem(22,button(Material.PAPER,"§eNo helpers on this list","§7Click the green dye below to add an online helper.","§7Only staff can grant Builder access."));
+  }
   if(page>0)h.inventory.setItem(45,button(Material.ARROW,"§ePrevious page"));
   if(page<maxPage)h.inventory.setItem(53,button(Material.ARROW,"§eNext page"));
   h.inventory.setItem(49,adding?button(Material.ARROW,"§eBack to trusted players","§7Offline player? Use /trust <name> player."):button(Material.LIME_DYE,"§aAdd an online player","§7Offline player? Use /trust <name> player."));
