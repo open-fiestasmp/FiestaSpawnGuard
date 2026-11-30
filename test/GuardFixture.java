@@ -1,6 +1,8 @@
 package com.fiesta.guardfixture;
 import java.util.*;
 import org.bukkit.*;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
 import org.bukkit.entity.Player;
 import org.bukkit.event.*;
 import org.bukkit.event.block.*;
@@ -54,6 +56,18 @@ public final class GuardFixture extends JavaPlugin implements Listener {
   },80L);}catch(Throwable ex){fail(ex);}
  },20L);}
  private boolean breaking(Player p,Location l){BlockBreakEvent e=new BlockBreakEvent(l.getBlock(),p);Bukkit.getPluginManager().callEvent(e);return e.isCancelled();}
+ private boolean insideSpawn(Location l){long x=l.getBlockX()>>4,z=l.getBlockZ()>>4;return x*x+z*z<=32L*32L;}
+ private void doubleChestBoundary(Player visitor,World world){
+  Block outside=world.getBlockAt(-513,70,0),inside=world.getBlockAt(-512,70,0);
+  org.bukkit.block.data.type.Chest west=(org.bukkit.block.data.type.Chest)Bukkit.createBlockData(Material.CHEST),east=(org.bukkit.block.data.type.Chest)Bukkit.createBlockData(Material.CHEST);
+  west.setFacing(org.bukkit.block.BlockFace.NORTH);west.setType(org.bukkit.block.data.type.Chest.Type.LEFT);east.setFacing(org.bukkit.block.BlockFace.NORTH);east.setType(org.bukkit.block.data.type.Chest.Type.RIGHT);
+  outside.setBlockData(west,false);inside.setBlockData(east,false);
+  Inventory inventory=((org.bukkit.block.Chest)inside.getState()).getInventory();check(inventory.getHolder() instanceof org.bukkit.block.DoubleChest,"boundary chests combine into a double chest");
+  org.bukkit.block.DoubleChest chest=(org.bukkit.block.DoubleChest)inventory.getHolder();
+  check(insideSpawn(((BlockState)chest.getLeftSide()).getLocation())!=insideSpawn(((BlockState)chest.getRightSide()).getLocation()),"double chest has one protected and one unprotected half");
+  check(!insideSpawn(inventory.getLocation()),"combined double-chest location falls outside the protected circle");
+  visitor.openInventory(inventory);check(!(visitor.getOpenInventory().getTopInventory().getHolder() instanceof org.bukkit.block.DoubleChest),"visitor cannot open a double chest straddling the protected boundary");visitor.closeInventory();outside.setType(Material.AIR);inside.setType(Material.AIR);
+ }
  private int headSlot(Player p,String name){for(int i=0;i<45;i++){ItemStack item=p.getOpenInventory().getTopInventory().getItem(i);if(item!=null&&item.getType()==Material.PLAYER_HEAD&&item.getItemMeta().getDisplayName().contains(name))return i;}throw new AssertionError("Missing menu entry for "+name);}
  private void click(Player p,int slot){InventoryClickEvent e=new InventoryClickEvent(p.getOpenInventory(),InventoryType.SlotType.CONTAINER,slot,ClickType.LEFT,InventoryAction.PICKUP_ALL);Bukkit.getPluginManager().callEvent(e);check(e.isCancelled(),"GUI click cancelled");}
  private void run(){try{
@@ -64,6 +78,7 @@ public final class GuardFixture extends JavaPlugin implements Listener {
   PlayerInteractEvent interact=new PlayerInteractEvent(v,Action.RIGHT_CLICK_BLOCK,null,in.getBlock(),org.bukkit.block.BlockFace.UP);
   in.getBlock().setType(Material.CHEST);Bukkit.getPluginManager().callEvent(interact);
   check(interact.useInteractedBlock()==Event.Result.DENY,"visitor cannot open protected chest");
+  doubleChestBoundary(v,w);
   in.getBlock().setType(Material.OAK_TRAPDOOR);PlayerInteractEvent door=new PlayerInteractEvent(v,Action.RIGHT_CLICK_BLOCK,new ItemStack(Material.BREAD),in.getBlock(),org.bukkit.block.BlockFace.UP);Bukkit.getPluginManager().callEvent(door);
   check(door.useInteractedBlock()!=Event.Result.DENY&&door.useItemInHand()!=Event.Result.DENY,"visitor can use trapdoor and eat");
   PlayerInteractEvent hoe=new PlayerInteractEvent(v,Action.RIGHT_CLICK_BLOCK,new ItemStack(Material.IRON_HOE),in.getBlock(),org.bukkit.block.BlockFace.UP);Bukkit.getPluginManager().callEvent(hoe);check(hoe.useItemInHand()==Event.Result.DENY,"visitor cannot modify protected block with hoe");
