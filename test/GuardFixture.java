@@ -18,7 +18,7 @@ import org.bukkit.entity.EntityType;
 import org.bukkit.plugin.java.JavaPlugin;
 import fr.xephi.authme.api.v3.AuthMeApi;
 public final class GuardFixture extends JavaPlugin implements Listener {
- private final Set<UUID> authenticated=new HashSet<>();private final String fixturePassword="FixturePass"+UUID.randomUUID().toString().substring(0,3)+"!";private boolean started=false;
+ private final Set<UUID> authenticated=new HashSet<>();private final String fixturePassword="FixturePass"+UUID.randomUUID().toString().substring(0,3)+"!";private boolean started=false;private java.lang.reflect.Field luckField;private Object originalLuck;
  private void check(boolean value,String why){if(!value)throw new AssertionError(why);}
  private void checkEmptyTrustMenu(Player p){
   Bukkit.dispatchCommand(p,"trust gui");Inventory menu=p.getOpenInventory().getTopInventory();
@@ -147,8 +147,28 @@ public final class GuardFixture extends JavaPlugin implements Listener {
   Bukkit.dispatchCommand(b,"trust gui");check(b.getOpenInventory().getTopInventory().getHolder().getClass().getName().contains("TrustMenu"),"builder can open trust menu");
   check(b.getOpenInventory().getTopInventory().getItem(0).getType()==Material.PLAYER_HEAD,"trusted player visible in menu");
   InventoryClickEvent select=new InventoryClickEvent(b.getOpenInventory(),InventoryType.SlotType.CONTAINER,0,ClickType.LEFT,InventoryAction.PICKUP_ALL);Bukkit.getPluginManager().callEvent(select);check(select.isCancelled(),"menu items cannot be taken");
-  Bukkit.getScheduler().runTaskLater(this,()->guiConfirmCancel(b,f,v,in),5L);
+  testGrantorLoadRetry(b,f,v,in);
  }catch(Throwable t){fail(t);}}
+ private void testGrantorLoadRetry(Player builder,Player helper,Player visitor,Location in)throws Exception{
+  org.bukkit.plugin.Plugin guard=Bukkit.getPluginManager().getPlugin("FiestaSpawnGuard");
+  java.lang.reflect.Field cache=guard.getClass().getDeclaredField("loadedGrantors");cache.setAccessible(true);((Map<?,?>)cache.get(guard)).remove(builder.getUniqueId());
+  luckField=guard.getClass().getDeclaredField("luck");luckField.setAccessible(true);originalLuck=luckField.get(guard);
+  Class<?> luckType=Class.forName("net.luckperms.api.LuckPerms"),managerType=Class.forName("net.luckperms.api.model.user.UserManager");
+  Object manager=luckType.getMethod("getUserManager").invoke(originalLuck);java.util.concurrent.atomic.AtomicBoolean failOnce=new java.util.concurrent.atomic.AtomicBoolean(true);
+  Object wrappedManager=java.lang.reflect.Proxy.newProxyInstance(managerType.getClassLoader(),new Class[]{managerType},(proxy,method,args)->{
+   if(method.getName().equals("loadUser")&&args!=null&&args.length==1&&builder.getUniqueId().equals(args[0])&&failOnce.compareAndSet(true,false))return java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("fixture transient lookup failure"));
+   try{return method.invoke(manager,args);}catch(java.lang.reflect.InvocationTargetException ex){throw ex.getCause();}
+  });
+  Object wrappedLuck=java.lang.reflect.Proxy.newProxyInstance(luckType.getClassLoader(),new Class[]{luckType},(proxy,method,args)->{
+   if(method.getName().equals("getUserManager")&&method.getParameterCount()==0)return wrappedManager;
+   try{return method.invoke(originalLuck,args);}catch(java.lang.reflect.InvocationTargetException ex){throw ex.getCause();}
+  });luckField.set(guard,wrappedLuck);
+  check(breaking(helper,in),"helper access stays denied while the builder permission lookup fails");
+  Bukkit.getScheduler().runTaskLater(this,()->{try{
+   check(!breaking(helper,in),"helper access recovers after the permission lookup retry");luckField.set(guard,originalLuck);originalLuck=null;luckField=null;
+   guiConfirmCancel(builder,helper,visitor,in);
+  }catch(Throwable t){fail(t);}},80L);
+ }
  private void guiConfirmCancel(Player b,Player f,Player v,Location in){try{
   check(b.getOpenInventory().getTopInventory().getItem(22).getType()==Material.RED_CONCRETE,"removal requires confirmation");
   InventoryClickEvent cancel=new InventoryClickEvent(b.getOpenInventory(),InventoryType.SlotType.CONTAINER,49,ClickType.LEFT,InventoryAction.PICKUP_ALL);Bukkit.getPluginManager().callEvent(cancel);check(!breaking(f,in),"cancel leaves trust intact");

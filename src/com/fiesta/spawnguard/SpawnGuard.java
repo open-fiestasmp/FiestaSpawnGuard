@@ -25,6 +25,7 @@ import org.bukkit.event.player.*;
 import org.bukkit.event.vehicle.*;
 import org.bukkit.inventory.*;
 import org.bukkit.inventory.meta.*;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.projectiles.ProjectileSource;
 import fr.xephi.authme.api.v3.AuthMeApi;
@@ -34,6 +35,10 @@ public final class SpawnGuard extends JavaPlugin implements Listener {
  private final Map<UUID,Set<UUID>> grants=new HashMap<>();
  private final Map<UUID,User> loadedGrantors=new ConcurrentHashMap<>();
  private final Set<UUID> grantorIds=ConcurrentHashMap.newKeySet();
+ private final Set<UUID> loadingGrantors=ConcurrentHashMap.newKeySet();
+ private final Set<UUID> retryingGrantors=ConcurrentHashMap.newKeySet();
+ private final Map<UUID,Integer> grantorLoadFailures=new ConcurrentHashMap<>();
+ private final Set<UUID> reportedGrantorLoadFailures=ConcurrentHashMap.newKeySet();
  private boolean ready=false;
  private boolean authApiWarningLogged=false;
  private boolean trustStoreHealthy=true;
@@ -46,11 +51,8 @@ public final class SpawnGuard extends JavaPlugin implements Listener {
    luck=LuckPermsProvider.get();trustFile=new File(getDataFolder(),"trust.yml");
    try{loadTrust();}catch(IOException ex){getLogger().severe("Could not load trust.yml; helper access and trust-list commands are disabled until staff restore the file and restart. The file was left untouched.");}
    grantorIds.addAll(grants.keySet());
-   for(UUID builder:grantorIds)luck.getUserManager().loadUser(builder).whenComplete((user,error)->{
-    if(error!=null){getLogger().warning("Could not load builder permissions for "+builder+": "+error);return;}
-    if(user!=null)loadedGrantors.put(builder,user);
-   });
-   luck.getEventBus().subscribe(this,UserDataRecalculateEvent.class,e->{UUID id=e.getUser().getUniqueId();if(grantorIds.contains(id))loadedGrantors.put(id,e.getUser());});
+   for(UUID builder:grantorIds)loadGrantor(builder);
+   luck.getEventBus().subscribe(this,UserDataRecalculateEvent.class,e->{UUID id=e.getUser().getUniqueId();if(grantorIds.contains(id)){loadedGrantors.put(id,e.getUser());grantorLoadFailures.remove(id);reportedGrantorLoadFailures.remove(id);}});
    Bukkit.getPluginManager().registerEvents(this,this);ready=true;
    getLogger().info("Enabled spawn guard for "+world+" centered at chunk "+cx+","+cz+" radius "+radius+"; trusts="+grants.values().stream().mapToInt(Set::size).sum());
   }catch(Exception e){getLogger().severe("Spawn guard startup failed: "+e);Bukkit.getPluginManager().disablePlugin(this);}
@@ -90,13 +92,37 @@ public final class SpawnGuard extends JavaPlugin implements Listener {
   User user=luck.getUserManager().getUser(p.getUniqueId());
   return user==null?(p.hasPermission("fiesta.tag.builder")||p.isOp()):isBuilder(user);
  }
+ private void loadGrantor(UUID id){
+  if(!grantorIds.contains(id)||loadedGrantors.containsKey(id)||retryingGrantors.contains(id)||!loadingGrantors.add(id))return;
+  try{
+   luck.getUserManager().loadUser(id).whenComplete((user,error)->{
+    loadingGrantors.remove(id);
+    if(!grantorIds.contains(id))return;
+    if(error==null&&user!=null){loadedGrantors.put(id,user);grantorLoadFailures.remove(id);reportedGrantorLoadFailures.remove(id);return;}
+    retryGrantorLoad(id,error);
+   });
+  }catch(RuntimeException ex){loadingGrantors.remove(id);retryGrantorLoad(id,ex);}
+ }
+ private void retryGrantorLoad(UUID id,Throwable error){
+  if(!grantorIds.contains(id))return;
+  int failures=grantorLoadFailures.merge(id,1,Integer::sum);
+  if(reportedGrantorLoadFailures.add(id))getLogger().warning("Could not load builder permissions for "+id+"; helper access stays denied while LuckPerms is unavailable: "+(error==null?"no user returned":error));
+  if(!retryingGrantors.add(id))return;
+  long delay=Math.min(1200L,40L<<Math.min(failures-1,5));
+  try{Bukkit.getScheduler().runTaskLater(this,()->{retryingGrantors.remove(id);loadGrantor(id);},delay);}
+  catch(IllegalPluginAccessException ex){retryingGrantors.remove(id);}
+ }
  private boolean hasTagManagement(CommandSender s){return s.hasPermission("fiesta.spawntag.manage")||(s instanceof Player&&((Player)s).isOp());}
  private boolean hasTrustAdmin(CommandSender s){return s.hasPermission("fiesta.spawntrust.admin")||(s instanceof Player&&((Player)s).isOp());}
  private boolean allowed(Player p){
   if(!ready||!signedIn(p))return false;
   if(isBuilder(p))return true;
   UUID target=p.getUniqueId();
-  for(var e:grants.entrySet())if(e.getValue().contains(target)&&isBuilder(loadedGrantors.get(e.getKey())))return true;
+  for(var e:grants.entrySet())if(e.getValue().contains(target)){
+   User grantor=loadedGrantors.get(e.getKey());
+   if(grantor==null)loadGrantor(e.getKey());
+   else if(isBuilder(grantor))return true;
+  }
   return false;
  }
  private boolean blocked(Player p,Location l){return inside(l)&&!allowed(p);}
@@ -174,7 +200,7 @@ public final class SpawnGuard extends JavaPlugin implements Listener {
   String tag=a[2].toLowerCase(Locale.ROOT);boolean giving=action.equals("grant");Node node=Node.builder("fiesta.tag."+tag).build();Node denied=Node.builder("fiesta.tag."+tag).value(false).build();
   luck.getUserManager().modifyUser(id,u->{if(tag.equals("builder")){u.data().remove(node);u.data().remove(denied);u.data().add(giving?node:denied);}else if(giving)u.data().add(node);else u.data().remove(node);loadedGrantors.put(id,u);}).whenComplete((v,err)->Bukkit.getScheduler().runTask(this,()->{
    if(err!=null){msg(s,"§cTag update failed; no success was reported.");getLogger().warning("Tag update failed: "+err);return;}
-   if(!giving&&tag.equals("builder")){Set<UUID> old=grants.remove(id);if(old!=null)try{saveTrust();}catch(IOException e){grants.put(id,old);getLogger().severe("Trust save failed after builder revocation: "+e);msg(s,"§cCould not save trust revocation; contact an admin.");return;}grantorIds.remove(id);loadedGrantors.remove(id);}
+   if(!giving&&tag.equals("builder")){Set<UUID> old=grants.remove(id);if(old!=null)try{saveTrust();}catch(IOException e){grants.put(id,old);getLogger().severe("Trust save failed after builder revocation: "+e);msg(s,"§cCould not save trust revocation; contact an admin.");return;}grantorIds.remove(id);loadedGrantors.remove(id);grantorLoadFailures.remove(id);reportedGrantorLoadFailures.remove(id);retryingGrantors.remove(id);}
    getLogger().info("Tag "+action+" "+tag+" for "+id+" by "+s.getName());msg(s,"§aTag "+tag+" "+(giving?"granted to ":"removed from ")+target.getName()+".");if(onSuccess!=null)onSuccess.run();
   }));return true;
  }
