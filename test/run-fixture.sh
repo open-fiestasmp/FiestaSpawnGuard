@@ -13,6 +13,20 @@ fi
 work_root=${FIESTA_FIXTURE_TMPDIR:-/tmp}
 mkdir -p "$work_root"
 work=$(mktemp -d "$work_root/fiesta-guard-fixture.XXXXXXXX")
+pid=
+cleanup() {
+  if [[ -n "$pid" ]]; then
+    kill -TERM -- "-$pid" 2>/dev/null || true
+    for _ in {1..25}; do
+      kill -0 -- "-$pid" 2>/dev/null || break
+      sleep 0.2
+    done
+    kill -KILL -- "-$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
 echo "Fixture directory: $work"
 mkdir -p "$work/server/plugins/AuthMe" "$work/server/plugins/FiestaSpawnGuard" "$work/classes"
 classpath=$(find "$root/libraries" -name '*.jar' -print | paste -sd:)
@@ -69,9 +83,15 @@ api-version: '1.21'
 depend: [FiestaSpawnGuard, AuthMe, LuckPerms]
 PLUGIN
 jar cf "$work/server/plugins/fixture.jar" -C "$work/classes" .
-(cd "$work/server"; exec nice -n 15 ionice -c3 timeout 300s java -Xms256M -Xmx1200M -XX:ActiveProcessorCount=2 -jar server.jar --nogui) > "$work/fixture.log" 2>&1 &
+python3 - "$work/server" > "$work/fixture.log" 2>&1 <<'PY' &
+import os
+import sys
+
+os.chdir(sys.argv[1])
+os.setsid()
+os.execvp("nice", ["nice", "-n", "15", "ionice", "-c3", "timeout", "300s", "java", "-Xms256M", "-Xmx1200M", "-XX:ActiveProcessorCount=2", "-jar", "server.jar", "--nogui"])
+PY
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true; rm -rf -- "$work"' EXIT
 ready=false
 for _ in {1..150};do if rg -q GUARD_FIXTURE_READY "$work/fixture.log";then ready=true;break;fi;if ! kill -0 "$pid" 2>/dev/null;then break;fi;sleep 1;done
 if [[ "$ready" != true ]];then tail -35 "$work/fixture.log";exit 1;fi
